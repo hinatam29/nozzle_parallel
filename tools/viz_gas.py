@@ -165,6 +165,8 @@ def main():
     ap.add_argument("--cells", action="store_true", help="補間せず格子のセルをそのまま塗る（以前の見え方）")
     ap.add_argument("--stride", type=int, default=1, help="flow.dat のコマを間引く")
     ap.add_argument("--gif", action="store_true")
+    ap.add_argument("--samescale", action="store_true",
+                    help="1 mm を縦横どれも同じ長さで描く（ノズル間隔が違っても見比べられる。図の横幅はノズル間隔に比例）")
     ap.add_argument("--layout", default="absorb", choices=["absorb", "auto", "half", "mirror"],
                     help="absorb（既定）: 吸収の図だけを1枚（並列は全幅、1本・対向は r = 0〜rmax）。"
                          "half/mirror: 左に液滴・右に C_total（川谷さんの図 3.3.22 の体裁）")
@@ -313,9 +315,18 @@ def render_absorb(a, fl, x, y, xlen, elec, cmap, norm, lv, xl_g, zmin_, zmax_, o
     pngs = []
     w = 9.5 if (xl_g[1] - xl_g[0]) > 60 else 7.0
     for f in fl:
-        fig = plt.figure(figsize=(w, 4.6))
-        ax = fig.add_axes([0.08, 0.12, 0.72, 0.74])
-        cax = fig.add_axes([0.84, 0.12, 0.025, 0.70])
+        if a.samescale:
+            # 2026-11-30: 縦の高さを 4.2 インチに固定し、横も同じ縮尺（1 mm の長さを縦横そろえる）
+            sc = 4.2 / (zmax_ - zmin_); aw = (xl_g[1] - xl_g[0]) * sc; ah = 4.2
+            L, R, B, T = 0.75, 1.25, 0.55, 0.45
+            fw, fh = L + aw + R, B + ah + T
+            fig = plt.figure(figsize=(fw, fh))
+            ax = fig.add_axes([L / fw, B / fh, aw / fw, ah / fh])
+            cax = fig.add_axes([(L + aw + 0.2) / fw, B / fh, 0.12 / fw, ah * 0.95 / fh])
+        else:
+            fig = plt.figure(figsize=(w, 4.6))
+            ax = fig.add_axes([0.08, 0.12, 0.72, 0.74])
+            cax = fig.add_axes([0.84, 0.12, 0.025, 0.70])
         Cp = np.ma.masked_where(elec, np.clip(f["cvol"], lv[0] * 0.5, None))
         if a.cells:   # 格子のセルをそのまま塗る（カクカク）
             ax.pcolormesh(x, y, Cp, cmap=cmap, norm=norm, shading="nearest", zorder=1)
@@ -331,7 +342,11 @@ def render_absorb(a, fl, x, y, xlen, elec, cmap, norm, lv, xl_g, zmin_, zmax_, o
                                        edgecolor="0.5", lw=0.6, zorder=5))
         ax.set_xlim(*xl_g); ax.set_ylim(zmin_, zmax_)
         ax.set_xlabel("r [mm]" if cyl else "x [mm]"); ax.set_ylabel("z [mm]" if cyl else "y [mm]")
-        ax.set_title(f"Carbon dioxide absorption (gas phase)   t = {f['istp'] * 0.2e-3:.1f} ms  (step {f['istp']})", fontsize=10)
+        tot = float(np.where(elec, 0.0, f["cvol"]).sum())
+        if a.samescale:
+            ax.set_title(f"t = {f['istp'] * 0.2e-3:.1f} ms   total {tot:.2e} mol", fontsize=8, loc="left")
+        else:
+            ax.set_title(f"Carbon dioxide absorption (gas phase)   t = {f['istp'] * 0.2e-3:.1f} ms  (step {f['istp']})   total {tot:.2e} mol", fontsize=9)
         cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, extend="max")
         cb.set_ticks(lv); cb.set_ticklabels([f"{v:.0E}".replace("E-0", "E-") for v in lv]); cb.ax.tick_params(labelsize=7)
         cax.set_title("$C_{total}$ [mol]", fontsize=9, loc="left")
