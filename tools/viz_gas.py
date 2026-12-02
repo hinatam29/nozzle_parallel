@@ -133,6 +133,15 @@ def nozzles(xlen):
     except Exception:
         return None
 
+def opposed_xy():
+    """対向 xy（tools/make_opposed_xy.py）なら go.out.log から上下のノズル先端の高さ [mm] を返す。"""
+    try:
+        t = open("go.out.log", errors="replace").read(20000)
+        m = re.search(r"opposed tips y=\s*([0-9.Ee+-]+)\s+([0-9.Ee+-]+)", t)
+        return (float(m.group(1)) * 1e3, float(m.group(2)) * 1e3) if m else None
+    except Exception:
+        return None
+
 def fill_pad(x, y, C, elec, xlen):
     """補間して塗るための下準備（2026-11-19）。
     電極の中の格子点を、まわりの気体の値で埋める（そのままだと電極のまわりに白いすき間ができる）。
@@ -165,6 +174,7 @@ def main():
     ap.add_argument("--cells", action="store_true", help="補間せず格子のセルをそのまま塗る（以前の見え方）")
     ap.add_argument("--stride", type=int, default=1, help="flow.dat のコマを間引く")
     ap.add_argument("--gif", action="store_true")
+    ap.add_argument("--xmax", type=float, default=None, help="横の表示範囲の右端 [mm]（対向 xy の既定は 12 mm）")
     ap.add_argument("--samescale", action="store_true",
                     help="1 mm を縦横どれも同じ長さで描く（ノズル間隔が違っても見比べられる。図の横幅はノズル間隔に比例）")
     ap.add_argument("--layout", default="absorb", choices=["absorb", "auto", "half", "mirror"],
@@ -173,7 +183,8 @@ def main():
     ap.add_argument("--full", action="store_true", help="下まで全部の図も viz_gas_full に出す")
     a = ap.parse_args()
     here = os.path.abspath(".")
-    single = ("1_single" in here) or ("3_opposed" in here)
+    oppxy = opposed_xy() is not None   # 2026-12-01: 対向 xy（go.out.log に opposed tips がある）
+    single = ("1_single" in here) or ("3_opposed" in here and not oppxy)
     if a.layout == "auto":
         a.layout = "mirror" if single else "half"
     if "3_opposed" in here and a.zmin == 86.0 and a.zmax == 100.0:
@@ -226,7 +237,7 @@ def main():
     dnorm = BoundaryNorm(dlv, plt.cm.jet.N, extend="both")
 
     if a.layout == "absorb":
-        xl_d, xl_g = None, ((0.0, a.rmax) if single else (0.0, xlen))
+        xl_d, xl_g = None, ((0.0, a.rmax) if single else (0.0, a.xmax or (12.0 if oppxy else xlen)))
     elif a.layout == "mirror":
         xl_d, xl_g = (-a.rmax, 0.0), (0.0, a.rmax)
     else:
@@ -335,7 +346,14 @@ def render_absorb(a, fl, x, y, xlen, elec, cmap, norm, lv, xl_g, zmin_, zmax_, o
             ax.contourf(X, Y, Z, levels=lv, cmap=cmap, norm=norm, extend="both", zorder=1)
         E = np.ma.masked_where(~elec, np.ones_like(f["cvol"]))
         ax.pcolormesh(x, y, E, cmap=ListedColormap(["0.8"]), shading="nearest", zorder=2)
-        nz = nozzles(xlen)
+        op = opposed_xy()
+        if op:   # 2026-12-01: 対向 xy は上下 2 本のノズル
+            hw = (nozzles(xlen) or (0, 0.4))[1]
+            ax.add_patch(Rectangle((0.0, op[0]), hw, 100.0 - op[0], facecolor="0.8", edgecolor="0.5", lw=0.6, zorder=5))
+            ax.add_patch(Rectangle((0.0, 0.0), hw, op[1], facecolor="0.8", edgecolor="0.5", lw=0.6, zorder=5))
+            nz = None
+        else:
+            nz = nozzles(xlen)
         if nz:
             for x0 in ((0.0,) if xl_g[1] < xlen - 1e-6 else (0.0, xlen - nz[1])):
                 ax.add_patch(Rectangle((x0, nz[0]), nz[1], 100.0 - nz[0], facecolor="0.8",
